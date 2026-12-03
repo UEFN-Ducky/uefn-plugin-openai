@@ -17,7 +17,10 @@ for _parent in _here.parents:
         sys.path[:0] = [str(_app), str(_here)]
         break
 
-from backend.agent.providers.base import ProviderMessage, ToolCallRequest
+try:
+    from backend.plugin_api import ProviderMessage, ToolCallRequest
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.providers.base import ProviderMessage, ToolCallRequest
 from openai_provider import OpenAIProvider, _responses_usage, to_responses_input
 
 

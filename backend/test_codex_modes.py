@@ -170,8 +170,14 @@ def test_historical_host_terminal_result_never_replays(launch_env, monkeypatch, 
 def registered_profile(launch_env, monkeypatch, profile):
     """Load the actual package entrypoint through the host, with an old API."""
     adapter, updater, kwargs, calls, events = launch_env
-    from backend.agent.coding_agents import base, cli_shared
-    from backend.uefn_plugins import host
+    try:
+        from backend.plugin_api import base, cli_shared
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.coding_agents import base, cli_shared
+    try:
+        from backend.plugin_api import host
+    except ImportError:  # app older than backend.plugin_api
+        from backend.uefn_plugins import host
 
     before = dict(sys.modules)
     try:
@@ -262,7 +268,10 @@ def test_legacy_process_failure_preserves_result(launch_env, monkeypatch, sessio
 
 
 def test_unrelated_missing_base_import_is_not_hidden(launch_env, monkeypatch):
-    from backend.agent.coding_agents import base
+    try:
+        from backend.plugin_api import base
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.coding_agents import base
     monkeypatch.delattr(base, "CodingAgentInfo")
     with pytest.raises(ImportError, match="CodingAgentInfo"):
         with registered_profile(launch_env, monkeypatch, "missing_helper"):
@@ -1043,7 +1052,10 @@ def test_codex_starts_in_its_own_process_group(launch_env):
 def test_stop_sends_ctrl_break_once_to_the_chats_codex(launch_env, monkeypatch):
     import signal
 
-    from backend.agent.coding_agents import proc_exec
+    try:
+        from backend.plugin_api import proc_exec
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.coding_agents import proc_exec
 
     module = launch_env[0]
     proc = Mock()
@@ -1056,7 +1068,10 @@ def test_stop_sends_ctrl_break_once_to_the_chats_codex(launch_env, monkeypatch):
 
 
 def test_stop_without_a_process_or_an_older_core_asks_core_to_kill(launch_env, monkeypatch):
-    from backend.agent.coding_agents import proc_exec
+    try:
+        from backend.plugin_api import proc_exec
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.coding_agents import proc_exec
 
     module = launch_env[0]
     monkeypatch.setattr(proc_exec, "get_process", lambda cid: None, raising=False)

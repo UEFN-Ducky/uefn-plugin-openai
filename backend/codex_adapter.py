@@ -20,15 +20,30 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
-from backend.agent.coding_agents import base as _coding_base
-from backend.agent.coding_agents.base import (
-    CodingAgentCapabilities,
-    CodingAgentInfo,
-    CodingAgentLaunchResult,
-)
-from backend.agent.coding_agents.cli_shared import finalize_cli_turn, truncate_tool_result
-from backend.agent.coding_agents.proc_exec import run_streaming_process
-from backend.agent.coding_agents.settings_helpers import coding_agent_cfg
+try:
+    from backend.plugin_api import base as _coding_base
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.coding_agents import base as _coding_base
+try:
+    from backend.plugin_api import CodingAgentCapabilities, CodingAgentInfo, CodingAgentLaunchResult
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.coding_agents.base import (
+        CodingAgentCapabilities,
+        CodingAgentInfo,
+        CodingAgentLaunchResult,
+    )
+try:
+    from backend.plugin_api import finalize_cli_turn, truncate_tool_result
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.coding_agents.cli_shared import finalize_cli_turn, truncate_tool_result
+try:
+    from backend.plugin_api import run_streaming_process
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.coding_agents.proc_exec import run_streaming_process
+try:
+    from backend.plugin_api import coding_agent_cfg
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.coding_agents.settings_helpers import coding_agent_cfg
 
 
 def _legacy_normalize_mode(mode: str | None = "agent") -> str:
@@ -57,7 +72,10 @@ _HOST_MODE_CONTRACT = (
 
 # Published hosts without the shared mode gate stay Agent-only.
 try:
-    from backend.bridge.shared_mcp import _calling_mode as _shared_calling_mode
+    try:
+        from backend.plugin_api import _calling_mode as _shared_calling_mode
+    except ImportError:  # app older than backend.plugin_api
+        from backend.bridge.shared_mcp import _calling_mode as _shared_calling_mode
 except ImportError:
     _shared_calling_mode = None
 _HOST_MODE_CONTRACT = _HOST_MODE_CONTRACT and callable(_shared_calling_mode)
@@ -188,7 +206,10 @@ def _refresh_cli_catalog_in_background() -> None:
             binary = resolve_bin()
             if binary:
                 run_cli([binary, "debug", "models"], timeout_s=30)
-            from backend.agent.coding_agents.base import invalidate_detect_cache, kick_detect_refresh
+            try:
+                from backend.plugin_api import invalidate_detect_cache, kick_detect_refresh
+            except ImportError:  # app older than backend.plugin_api
+                from backend.agent.coding_agents.base import invalidate_detect_cache, kick_detect_refresh
 
             invalidate_detect_cache()
             kick_detect_refresh()
@@ -237,7 +258,10 @@ def _fresh_offered_models(binary: str) -> list[str]:
 def _refresh_model_picker() -> None:
     """The picker re-reads the catalog now, not when its 10-minute detect cache expires."""
     try:
-        from backend.agent.coding_agents.base import invalidate_detect_cache, kick_detect_refresh
+        try:
+            from backend.plugin_api import invalidate_detect_cache, kick_detect_refresh
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent.coding_agents.base import invalidate_detect_cache, kick_detect_refresh
 
         invalidate_detect_cache()
         kick_detect_refresh()
@@ -480,7 +504,10 @@ def _keep_codex_pictures(home: Path, thread_id: str, conv_id: str, since: float)
     if not thread_id or not conv_id or not folder.is_dir():
         return 0
     try:
-        from frontend.ui_web.generated_images import note_image_file
+        try:
+            from backend.plugin_api import note_image_file
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ui_web.generated_images import note_image_file
     except ImportError:
         return 0  # a Ducky without inline pictures
     kept = 0
@@ -648,7 +675,10 @@ def _strip_exec_only(parts: list[str]) -> list[str]:
 def codex_extra_dirs(cwd: str) -> list[Path]:
     """Added projects besides cwd. Codex sandbox writes are limited to these roots."""
     try:
-        from frontend.ui_web.recent_projects import load_recent_projects
+        try:
+            from backend.plugin_api import load_recent_projects
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ui_web.recent_projects import load_recent_projects
     except Exception:
         return []
     cwd_key = os.path.normcase(str(Path(cwd).resolve()))
@@ -1378,7 +1408,10 @@ class _CodexStream:
                 }
                 if not failed:
                     try:
-                        from frontend.ui_web.verse_editor.agent_sync import file_edit_meta_for_stream
+                        try:
+                            from backend.plugin_api import file_edit_meta_for_stream
+                        except ImportError:  # app older than backend.plugin_api
+                            from frontend.ui_web.verse_editor.agent_sync import file_edit_meta_for_stream
 
                         file_edit = file_edit_meta_for_stream(out_name, out_args, result_text)
                         if file_edit:
@@ -1464,7 +1497,10 @@ def _did_work(state: _CodexStream) -> bool:
 def _next_account_env(env: dict[str, str], reset_at: float | None) -> dict[str, str] | None:
     """The running login hit its plan limit: mark it full; launch env for the next one, or None."""
     try:
-        from backend.agent import accounts
+        try:
+            from backend.plugin_api import accounts
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent import accounts
 
         full = accounts.current_account("codex")
         accounts.report_limit("codex", full, reset_at)
@@ -1531,7 +1567,10 @@ class CodexAdapter:
         False (no live process, or a core without process groups / get_process) = core
         kills at once; otherwise core still kills after its grace.
         """
-        from backend.agent.coding_agents import proc_exec
+        try:
+            from backend.plugin_api import proc_exec
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent.coding_agents import proc_exec
 
         get_process = getattr(proc_exec, "get_process", None)
         if get_process is None or not _PROCESS_GROUP:
@@ -1751,7 +1790,10 @@ class CodexAdapter:
         extra_dirs.extend(codex_extra_dirs(cwd))
         if mode == "agent":
             extra_flags.extend(_writable_roots_flag(extra_dirs))
-        from backend.agent.thinking_effort import normalize_thinking_effort
+        try:
+            from backend.plugin_api import normalize_thinking_effort
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent.thinking_effort import normalize_thinking_effort
 
         effort = normalize_thinking_effort(str((env or {}).get("DUCKY_THINKING_EFFORT") or ""))
         argv = build_codex_argv(

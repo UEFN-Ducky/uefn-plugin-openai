@@ -25,7 +25,10 @@ def _fetch_usage(api_key: str, **kw: Any) -> Any:
 
 
 def _resolve_api_fallback(model_id: str) -> tuple[str, str] | None:
-    from backend.agent.secrets import has_key
+    try:
+        from backend.plugin_api import has_key
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.secrets import has_key
 
     if not has_key("openai"):
         return None
@@ -67,8 +70,14 @@ def _on_needs_login(*, conv: Any, push: Any, run_id: str, agent_id: str, result:
 def _heal_default_model_if_codex_only() -> None:
     """ChatGPT-login installs have no API catalog — pin Default Model to Codex Auto."""
     try:
-        from backend.agent.secrets import has_key
-        from frontend.settings import PanelSettings
+        try:
+            from backend.plugin_api import has_key
+        except ImportError:  # app older than backend.plugin_api
+            from backend.agent.secrets import has_key
+        try:
+            from backend.plugin_api import PanelSettings
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.settings import PanelSettings
 
         settings = PanelSettings.load()
         if (getattr(settings, "default_model", "") or "").strip():

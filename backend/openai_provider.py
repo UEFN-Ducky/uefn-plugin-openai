@@ -6,17 +6,35 @@ import json
 import os
 from typing import Any, AsyncIterator
 
-from backend.agent.multimodal_content import build_openai_user_content
-from backend.agent.prompt_cache import PromptCachePayload
-from backend.agent.providers.base import (
-    ProviderMessage,
-    StreamEvent,
-    StreamEventKind,
-    ToolCallRequest,
-)
-from backend.agent.providers.cache_utils import openai_system_messages, parse_openai_usage
-from backend.agent.providers.thinking import ThinkSplitter, reasoning_from_delta
-from backend.agent.thinking_effort import normalize_thinking_effort
+try:
+    from backend.plugin_api import build_openai_user_content
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.multimodal_content import build_openai_user_content
+try:
+    from backend.plugin_api import PromptCachePayload
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.prompt_cache import PromptCachePayload
+try:
+    from backend.plugin_api import ProviderMessage, StreamEvent, StreamEventKind, ToolCallRequest
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.providers.base import (
+        ProviderMessage,
+        StreamEvent,
+        StreamEventKind,
+        ToolCallRequest,
+    )
+try:
+    from backend.plugin_api import openai_system_messages, parse_openai_usage
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.providers.cache_utils import openai_system_messages, parse_openai_usage
+try:
+    from backend.plugin_api import ThinkSplitter, reasoning_from_delta
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.providers.thinking import ThinkSplitter, reasoning_from_delta
+try:
+    from backend.plugin_api import normalize_thinking_effort
+except ImportError:  # app older than backend.plugin_api
+    from backend.agent.thinking_effort import normalize_thinking_effort
 
 
 def uses_responses_api(model: str) -> bool:

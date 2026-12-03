@@ -15,13 +15,19 @@ NODES = ("openai.complete", "openai.image")
 
 
 def _secret(name: str) -> str:
-    from backend.agent.secrets import get_key
+    try:
+        from backend.plugin_api import get_key
+    except ImportError:  # app older than backend.plugin_api
+        from backend.agent.secrets import get_key
 
     return get_key(name) or ""
 
 
 def _persist(raw: bytes, *, prompt: str, gateway: str, model: str) -> dict[str, Any]:
-    from frontend.ui_web.generated_images import save_generated_image
+    try:
+        from backend.plugin_api import save_generated_image
+    except ImportError:  # app older than backend.plugin_api
+        from frontend.ui_web.generated_images import save_generated_image
 
     return save_generated_image(raw, prompt=prompt, gateway=gateway, model=model)
 
@@ -36,7 +42,10 @@ def handle_complete(ctx: dict[str, Any]) -> dict[str, Any]:
     cfg, payload = _pair(ctx)
     prompt = str(cfg.get("prompt") or payload.get("prompt") or payload.get("text") or "")
     model = str(cfg.get("model") or payload.get("model") or "")
-    from backend.automations.llm_complete import complete_prompt
+    try:
+        from backend.plugin_api import complete_prompt
+    except ImportError:  # app older than backend.plugin_api
+        from backend.automations.llm_complete import complete_prompt
 
     return complete_prompt("openai", prompt, model)
 

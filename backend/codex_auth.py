@@ -67,7 +67,10 @@ def _session() -> Any:
     if not sid:
         return None
     try:
-        from frontend.ui_web.terminal import get_terminal_manager
+        try:
+            from backend.plugin_api import get_terminal_manager
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ui_web.terminal import get_terminal_manager
 
         session = get_terminal_manager().get_session(sid)
     except Exception:
@@ -81,7 +84,10 @@ def cancel_login(**_kw: Any) -> dict[str, Any]:
     _login.clear()
     if sid:
         try:
-            from frontend.ui_web.terminal import get_terminal_manager
+            try:
+                from backend.plugin_api import get_terminal_manager
+            except ImportError:  # app older than backend.plugin_api
+                from frontend.ui_web.terminal import get_terminal_manager
 
             get_terminal_manager().kill(sid, push_close=True)
         except Exception:
@@ -105,7 +111,10 @@ def _wait_for_link(ui: str) -> dict[str, str]:
 
 
 def start_login(*, cwd: str = "", cli_path: str = "", **_kw: Any) -> dict[str, Any]:
-    from frontend.ui_web.terminal import get_terminal_manager
+    try:
+        from backend.plugin_api import get_terminal_manager
+    except ImportError:  # app older than backend.plugin_api
+        from frontend.ui_web.terminal import get_terminal_manager
 
     from .cli_update import resolve_bin
 
