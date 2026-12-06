@@ -93,6 +93,25 @@ def test_reasoning_effort_flag():
     )
     assert "model_reasoning_effort=high" not in off
     assert not any(str(a).startswith("model_reasoning_effort=") for a in off)
+    assert "model_reasoning_summary=auto" in off and off[-1] == "hello"
+    own = build_codex_argv(binary="codex", prompt="hi", model="gpt-5", session_id="",
+                           extra_args="-c model_reasoning_summary=detailed")
+    assert sum("model_reasoning_summary" in a for a in own) == 1
+
+
+def test_reasoning_summaries_stream_once_with_a_duration():
+    from codex_adapter import _CodexStream
+
+    events: list = []
+    s = _CodexStream("c", "r", events.append)
+    line = lambda kind, item: s.on_line(json.dumps({"type": kind, "item": item}))
+    line("item.started", {"id": "rs1", "type": "reasoning", "text": ""})
+    line("item.updated", {"id": "rs1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "Look at"}]})
+    line("item.updated", {"id": "rs1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "Look at a.py<!-- -->"}]})
+    line("item.completed", {"id": "rs1", "type": "reasoning", "summary": ["Look at a.py"]})
+    assert "".join(e["text"] for e in events if e["type"] == "thinking") == "Look at a.py"
+    blocks = s.finalize_blocks()
+    assert blocks[0]["text"] == "Look at a.py" and blocks[0]["duration_ms"] >= 1
 
 
 def test_first_turn_has_no_resume():

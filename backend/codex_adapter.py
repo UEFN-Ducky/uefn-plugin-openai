@@ -1038,10 +1038,27 @@ def build_codex_argv(
     effort = (reasoning_effort or "").strip().lower()
     if effort in ("low", "medium", "high"):
         argv.extend(["-c", f"model_reasoning_effort={effort}"])
+    # codex exec --json leaves reasoning items empty unless a summary is asked for.
+    if not any("model_reasoning_summary" in str(a) for a in argv):
+        argv.extend(["-c", "model_reasoning_summary=auto"])
     if not any("model_auto_compact_token_limit" in str(a) for a in argv):
         argv.extend(["-c", f"model_auto_compact_token_limit={_AUTO_COMPACT_TOKENS}"])
     argv.append(prompt)
     return argv
+
+
+def _reasoning_text(item: dict[str, Any]) -> str:
+    """A reasoning item's text: ``text`` and/or ``summary`` (strings or summary_text parts)."""
+    parts: list[str] = []
+    if isinstance(item.get("text"), str):
+        parts.append(item["text"])
+    summary = item.get("summary")
+    for part in summary if isinstance(summary, list) else []:
+        if isinstance(part, str):
+            parts.append(part)
+        elif isinstance(part, dict) and isinstance(part.get("text"), str):
+            parts.append(part["text"])
+    return "\n\n".join(c for c in (p.replace("<!-- -->", "").strip() for p in parts) if c)
 
 
 def _mcp_result_text(item: dict[str, Any]) -> str:
@@ -1161,6 +1178,9 @@ class _CodexStream:
         self.blocks: list[dict[str, Any]] = []
         self._seg_text: list[str] = []
         self._seg_thinking: list[str] = []
+        self._thinking_started = 0.0
+        # reasoning item id → its text already shown (item.updated streams it in growing snapshots)
+        self._reasoning_seen: dict[str, str] = {}
         # item id → {name, arguments, started_at} for tool/tool_done pairing in the panel UI.
         self._items: dict[str, dict[str, Any]] = {}
         self._shown_tool: str | None = None
@@ -1197,15 +1217,37 @@ class _CodexStream:
         if self._seg_thinking:
             self._seg_thinking.append("\n\n")
             self._emit({"type": "thinking", "text": "\n\n"})
+        self._append_thinking(text)
+
+    def _append_thinking(self, text: str) -> None:
+        if not self._seg_thinking:
+            self._thinking_started = time.monotonic()
         self._seg_thinking.append(text)
         self._emit({"type": "thinking", "text": text})
 
-    def _flush_segments(self) -> None:
-        """Move buffered reasoning/narration into blocks (a tool call follows)."""
+    def _take_thinking(self) -> None:
         thinking = "".join(self._seg_thinking).strip()
         if thinking:
-            self.blocks.append({"type": "thinking", "text": thinking})
+            ms = int((time.monotonic() - self._thinking_started) * 1000)
+            self.blocks.append({"type": "thinking", "text": thinking, "duration_ms": max(ms, 1)})
         self._seg_thinking = []
+
+    def _on_reasoning(self, item: dict[str, Any]) -> None:
+        """Show only what is new: item.updated repeats the whole text so far, item.completed again."""
+        rid = str(item.get("id") or "")
+        text = _reasoning_text(item)
+        seen = self._reasoning_seen.get(rid, "")
+        if not text or text == seen:
+            return
+        if seen and text.startswith(seen):
+            self._append_thinking(text[len(seen):])
+        else:  # new item, or (rare) a rewritten summary: shown again in full
+            self._emit_thinking(text)
+        self._reasoning_seen[rid] = text
+
+    def _flush_segments(self) -> None:
+        """Move buffered reasoning/narration into blocks (a tool call follows)."""
+        self._take_thinking()
         text = "".join(self._seg_text).strip()
         if text:
             self.blocks.append({"type": "text", "text": text})
@@ -1217,10 +1259,7 @@ class _CodexStream:
 
     def finalize_blocks(self) -> list[dict[str, Any]]:
         """Persist trailing thinking; trailing text stays out as message content."""
-        thinking = "".join(self._seg_thinking).strip()
-        if thinking:
-            self.blocks.append({"type": "thinking", "text": thinking})
-            self._seg_thinking = []
+        self._take_thinking()
         return self.blocks
 
     def on_line(self, line: str) -> None:
@@ -1337,8 +1376,7 @@ class _CodexStream:
                 self._emit_text(str(item.get("text") or ""))
             return
         if itype == "reasoning":
-            if kind == "item.completed":
-                self._emit_thinking(str(item.get("text") or ""))
+            self._on_reasoning(item)
             return
         if itype == "todo_list":
             self._emit_status(_todo_status_text(item))
