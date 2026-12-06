@@ -1163,6 +1163,8 @@ class _CodexStream:
         self._seg_thinking: list[str] = []
         # item id → {name, arguments, started_at} for tool/tool_done pairing in the panel UI.
         self._items: dict[str, dict[str, Any]] = {}
+        self._shown_tool: str | None = None
+        self._tool_queue: list[str] = []
 
     def _emit(self, event: dict[str, Any]) -> None:
         event.setdefault("conv_id", self.conv_id)
@@ -1289,6 +1291,43 @@ class _CodexStream:
             "model": "",
         }
 
+    def _push_tool_start(self, item_id: str) -> None:
+        info = self._items.get(item_id) or {}
+        name = str(info.get("name") or "tool")
+        args = info.get("arguments") if isinstance(info.get("arguments"), dict) else {}
+        self._emit(
+            {
+                "type": "tool",
+                "text": f"⚙ {name}",
+                "tool": {"name": name, "arguments": args, "status": "pending"},
+            }
+        )
+        self._shown_tool = item_id
+
+    def _push_tool_done(self, item_id: str, payload: dict[str, Any]) -> None:
+        self._items.pop(item_id, None)
+        self.blocks.append(payload["block"])
+        self._emit(payload["event"])
+
+    def _resolve_tool(self, item_id: str, payload: dict[str, Any]) -> None:
+        if item_id == self._shown_tool:
+            self._push_tool_done(item_id, payload)
+            self._shown_tool = None
+            self._show_next_queued()
+        elif item_id in self._tool_queue and item_id in self._items:
+            self._items[item_id]["held"] = payload
+
+    def _show_next_queued(self) -> None:
+        while self._shown_tool is None and self._tool_queue:
+            item_id = self._tool_queue.pop(0)
+            if item_id not in self._items:
+                continue
+            self._push_tool_start(item_id)
+            held = self._items.get(item_id, {}).get("held")
+            if held:
+                self._push_tool_done(item_id, held)
+                self._shown_tool = None
+
     def _on_item(self, kind: str, item: dict[str, Any]) -> None:
         if not isinstance(item, dict):
             return
@@ -1312,7 +1351,7 @@ class _CodexStream:
         if itype in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
             name = _tool_name_from_item(itype, item)
             args = _tool_args_from_item(itype, item)
-            item_id = str(item.get("id") or "") or f"{itype}-{len(self._items)}"
+            item_id = str(item.get("id") or "") or f"{itype}-{len(self._items) + len(self.blocks)}"
             if kind == "item.started":
                 self._flush_segments()
                 self._items[item_id] = {
@@ -1321,29 +1360,24 @@ class _CodexStream:
                     "started_at": time.monotonic(),
                     "started_wall": time.time(),
                 }
-                self._emit(
-                    {
-                        "type": "tool",
-                        "text": f"⚙ {name}",
-                        "tool": {"name": name, "arguments": args, "status": "pending"},
-                    }
-                )
+                if self._shown_tool is None:
+                    self._push_tool_start(item_id)
+                else:
+                    self._tool_queue.append(item_id)
             elif kind == "item.completed":
-                info = self._items.pop(item_id, None)
+                info = self._items.get(item_id)
                 # A completed item we never saw start still needs an intent row
                 # so the UI's positional tool/tool_done pairing lines up.
                 if info is None:
                     self._flush_segments()
-                    self._emit(
-                        {
-                            "type": "tool",
-                            "text": f"⚙ {name}",
-                            "tool": {"name": name, "arguments": args, "status": "pending"},
-                        }
-                    )
                     info = {"name": name, "arguments": args, "started_at": 0.0, "started_wall": 0.0}
+                    self._items[item_id] = info
+                    if self._shown_tool is None:
+                        self._push_tool_start(item_id)
+                    else:
+                        self._tool_queue.append(item_id)
                 started = float(info.get("started_at") or 0.0)
-                ms = int((time.monotonic() - started) * 1000) if started else 0
+                ms = max(1, int(round((time.monotonic() - started) * 1000))) if started > 0 else 0
                 failed = str(item.get("status") or "").lower() in ("failed", "error")
                 exit_code = item.get("exit_code") if itype == "command_execution" else None
                 if isinstance(exit_code, int) and not isinstance(exit_code, bool):
@@ -1430,49 +1464,63 @@ class _CodexStream:
                 }
                 if "fileEdit" in tool_payload:
                     block["file_edit"] = tool_payload["fileEdit"]
-                self.blocks.append(block)
-                self._emit(
-                    {
-                        "type": "tool_done",
-                        "text": f"⚙ {name} · {status}" + (f" · {ms}ms" if ms else ""),
-                        "success": not failed,
-                        "tool": tool_payload,
-                    }
-                )
+                event = {
+                    "type": "tool_done",
+                    "text": f"⚙ {out_name} · {status}" + (f" · {ms}ms" if ms else ""),
+                    "success": not failed,
+                    "tool": tool_payload,
+                }
+                self._resolve_tool(item_id, {"block": block, "event": event})
 
     def finish_unresolved_tools(self, *, cancelled: bool) -> None:
         """Close any still-open chips so nothing spins forever after the turn ends."""
         note = "Cancelled before the tool finished." if cancelled else "Turn ended before the tool reported a result."
-        for item_id, info in self._items.items():
+        leftovers = ([self._shown_tool] if self._shown_tool else []) + list(self._tool_queue)
+        self._tool_queue = []
+        for item_id in leftovers:
+            if item_id is None or item_id not in self._items:
+                continue
+            if item_id != self._shown_tool:
+                self._push_tool_start(item_id)
+            info = self._items[item_id]
+            held = info.get("held")
+            if held:
+                self._push_tool_done(item_id, held)
+                self._shown_tool = None
+                continue
             name = str(info.get("name") or "tool")
             args = info.get("arguments") if isinstance(info.get("arguments"), dict) else {}
-            self.blocks.append(
+            started = float(info.get("started_at") or 0.0)
+            ms = max(1, int(round((time.monotonic() - started) * 1000))) if started > 0 else 0
+            self._push_tool_done(
+                item_id,
                 {
-                    "type": "tool_call",
-                    "id": item_id,
-                    "name": name,
-                    "arguments": args,
-                    "started": float(info.get("started_wall") or 0.0),
-                    "duration_ms": 0,
-                    "result": {"ok": False, "data": note, "hint": ""},
-                    "status": "error",
-                }
-            )
-            self._emit(
-                {
-                    "type": "tool_done",
-                    "text": f"⚙ {name} · error",
-                    "success": False,
-                    "tool": {
+                    "block": {
+                        "type": "tool_call",
+                        "id": item_id,
                         "name": name,
                         "arguments": args,
+                        "started": float(info.get("started_wall") or 0.0),
+                        "duration_ms": ms,
+                        "result": {"ok": False, "data": note, "hint": ""},
                         "status": "error",
-                        "durationMs": 0,
-                        "result": note,
-                        "hint": "",
                     },
-                }
+                    "event": {
+                        "type": "tool_done",
+                        "text": f"⚙ {name} · error" + (f" · {ms}ms" if ms else ""),
+                        "success": False,
+                        "tool": {
+                            "name": name,
+                            "arguments": args,
+                            "status": "error",
+                            "durationMs": ms,
+                            "result": note,
+                            "hint": "",
+                        },
+                    },
+                },
             )
+            self._shown_tool = None
         self._items.clear()
 
 

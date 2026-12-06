@@ -9,7 +9,7 @@ from types import SimpleNamespace
 # package while importing the provider module from this plugin checkout.
 _here = Path(__file__).resolve().parent
 for _parent in _here.parents:
-    _app = _parent / "UEFN-Ducky" / "ducky_app"
+    _app = _parent / "UEFN-Ducky-Release" / "ducky_app"
     if (_app / "backend" / "agent").is_dir():
         for _name in list(sys.modules):
             if _name == "backend" or _name.startswith("backend."):

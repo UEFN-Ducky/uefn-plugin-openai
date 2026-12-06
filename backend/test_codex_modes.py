@@ -971,7 +971,9 @@ def test_codex_json_is_never_the_error_of_a_turn_without_one(launch_env):
     adapter.run_streaming_process.side_effect = run
     result = adapter.CodexAdapter().launch(**kwargs, mode="agent")
     assert not result.ok and result.status == "error"
-    assert result.error == "Codex stopped without a reply (exit code 3)."
+    # Older apps echo the raw tail (rewritten by the adapter); newer ones name the exit code.
+    assert result.error in ("Codex stopped without a reply (exit code 3).", "Codex exited with code 3")
+    assert "thread.started" not in result.error
     assert result.output_tail == ""
 
 
