@@ -126,6 +126,33 @@ def _codex_row(model_id: str, name: str, **extra: Any) -> dict[str, Any]:
     return row
 
 
+_EFFORT_LABELS = {"minimal": "Minimal", "low": "Low", "medium": "Med", "high": "High", "xhigh": "Extra", "max": "Max"}
+
+
+def catalog_thinking_menu(item: dict[str, Any]) -> dict[str, Any] | None:
+    """The effort slider Codex itself offers for this model (``supported_reasoning_levels``)."""
+    levels: list[dict[str, Any]] = [
+        {"id": "off", "label": "Off", "thinking_tokens": 0, "hint": "Codex's default effort for this model"}
+    ]
+    for level in item.get("supported_reasoning_levels") or []:
+        effort = str((level.get("effort") if isinstance(level, dict) else level) or "").strip().lower()
+        if not effort.isalpha() or any(effort == known["id"] for known in levels):
+            continue
+        hint = str(level.get("description") or "").strip() if isinstance(level, dict) else ""
+        levels.append({"id": effort, "label": _EFFORT_LABELS.get(effort, effort.title()), "thinking_tokens": None,
+                       "hint": hint or f"model_reasoning_effort={effort}, no token cap"})
+    return {"lo": "Faster", "hi": "Smarter", "levels": levels} if len(levels) > 1 else None
+
+
+def supported_effort(model: str, effort: str) -> str:
+    """The effort to ask Codex for: one the model lists, else "" (Codex's own default).
+    A model outside the catalog (Auto, no cache yet) takes the three every model has."""
+    row = next((r for r in _read_codex_cli_catalog() or [] if r.get("id") == model), None)
+    menu = (row or {}).get("thinking_menu") or {}
+    known = [str(level.get("id")) for level in menu.get("levels") or []] or ["low", "medium", "high"]
+    return effort if effort != "off" and effort in known else ""
+
+
 def _codex_fallback_rows() -> list[dict[str, Any]]:
     return [_codex_row(mid, name) for mid, name in _CODEX_FALLBACK_MODELS]
 
@@ -165,6 +192,9 @@ def parse_codex_catalog(data: Any) -> list[dict[str, Any]]:
             and any(str(x).lower() == "image" for x in mods),
             "supports_web_search": bool(item.get("supports_search_tool")),
         }
+        menu = catalog_thinking_menu(item)
+        if menu:
+            extra.update(thinking_menu=menu, supports_thinking_effort=True)
         ctx = item.get("context_window") or item.get("max_context_window")
         try:
             if ctx:
@@ -1036,7 +1066,7 @@ def build_codex_argv(
     if not _is_codex_auto_model(model):
         argv.extend(["-m", model])
     effort = (reasoning_effort or "").strip().lower()
-    if effort in ("low", "medium", "high"):
+    if effort.isalpha() and effort != "off":  # the launch asks only for a level the model lists
         argv.extend(["-c", f"model_reasoning_effort={effort}"])
     # codex exec --json leaves reasoning items empty unless a summary is asked for.
     if not any("model_reasoning_summary" in str(a) for a in argv):
@@ -1881,7 +1911,7 @@ class CodexAdapter:
         except ImportError:  # app older than backend.plugin_api
             from backend.agent.thinking_effort import normalize_thinking_effort
 
-        effort = normalize_thinking_effort(str((env or {}).get("DUCKY_THINKING_EFFORT") or ""))
+        effort = supported_effort(model_id, normalize_thinking_effort(str((env or {}).get("DUCKY_THINKING_EFFORT") or "")))
         argv = build_codex_argv(
             binary=binary,
             prompt=launch_prompt,

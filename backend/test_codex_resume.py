@@ -175,6 +175,33 @@ def test_parse_codex_catalog_lists_visible_only():
     assert any(lvl.get("id") == "xhigh" for lvl in terra_menu.get("levels") or [])
 
 
+def test_codex_rows_offer_the_levels_codex_lists_and_the_launch_sends_them(tmp_path: Path):
+    """Extra was offered but never sent, and Max was missing (Dec 9 2026 catalog)."""
+    import codex_adapter as ca
+
+    catalog = {"models": [{"slug": "gpt-5.6-luna", "visibility": "list", "supported_reasoning_levels": [
+        {"effort": "low", "description": "Fast"}, {"effort": "medium"}, {"effort": "high"},
+        {"effort": "xhigh"}, {"effort": "max"}]}]}
+    levels = parse_codex_catalog(catalog)[0]["thinking_menu"]["levels"]
+    assert [(lv["id"], lv["label"]) for lv in levels] == [
+        ("off", "Off"), ("low", "Low"), ("medium", "Med"), ("high", "High"), ("xhigh", "Extra"), ("max", "Max")]
+    assert levels[1]["hint"] == "Fast"
+    cache = tmp_path / "models_cache.json"
+    cache.write_text(json.dumps(catalog), encoding="utf-8")
+    orig = ca._codex_catalog_path
+    ca._codex_catalog_path = lambda: cache
+    try:
+        assert ca.supported_effort("gpt-5.6-luna", "max") == "max"
+        assert ca.supported_effort("gpt-5.6-luna", "ultra") == ""  # this model does not list it
+        assert ca.supported_effort("gpt-5.6-luna", "off") == ""
+        assert ca.supported_effort("auto", "high") == "high" and ca.supported_effort("auto", "max") == ""
+    finally:
+        ca._codex_catalog_path = orig
+    argv = build_codex_argv(binary="codex", prompt="hi", model="gpt-5.6-luna", extra_args="", session_id="",
+                            reasoning_effort="max")
+    assert "model_reasoning_effort=max" in argv
+
+
 def test_codex_models_reads_cli_cache(tmp_path: Path):
     cache = tmp_path / "models_cache.json"
     cache.write_text(
