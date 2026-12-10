@@ -100,3 +100,75 @@ def test_image_writes_png(tmp_path, monkeypatch):
     assert Path(out["path"]).is_file()
     assert saved["raw"].startswith(b"\x89PNG")
     assert "brainrot" not in Path(graph_nodes.__file__).read_text(encoding="utf-8")
+
+
+def _app(monkeypatch, stored, picked="default", fresh=True):
+    """The app's backend.plugin_api: keys as saved now (``stored``) next to the copy this
+    process made at its first read, which still holds the key from before."""
+    import sys
+    import types
+
+    api = types.ModuleType("backend.plugin_api")
+    api.get_key = lambda name: "sk-copy-from-start"
+    api.accounts = types.SimpleNamespace(pick_account=lambda name: picked)
+    if fresh:
+        api.get_key_fresh = stored.get
+    monkeypatch.setitem(sys.modules, "backend.plugin_api", api)
+
+
+def _sent_key(graph_nodes, monkeypatch):
+    sent = []
+    png = __import__("base64").b64encode(b"\x89PNG\r\n\x1a\n").decode()
+    monkeypatch.setattr(graph_nodes, "_images_http", lambda body, key: sent.append(key) or {"data": [{"b64_json": png}]})
+    monkeypatch.setattr(graph_nodes, "_persist", lambda raw, **kw: {"path": "out.png"})
+    out = graph_nodes.handle_image({"config": {"prompt": "a duck"}})
+    return out, sent
+
+
+def test_a_key_changed_in_settings_is_the_one_sent(monkeypatch):
+    """Dec 10 2026: a customer's new key was saved, yet OpenAI kept answering 401 to the old one."""
+    graph_nodes = _load()
+    _app(monkeypatch, {"openai": "sk-saved-now"})
+    out, sent = _sent_key(graph_nodes, monkeypatch)
+    assert out["ok"] is True and sent == ["sk-saved-now"]
+
+
+def test_the_picked_key_account_goes_first_then_the_plain_key(monkeypatch):
+    graph_nodes = _load()
+    _app(monkeypatch, {"openai": "sk-default", "openai@ab12": "sk-key-2"}, picked="ab12")
+    assert _sent_key(graph_nodes, monkeypatch)[1] == ["sk-key-2"]
+    _app(monkeypatch, {"openai": "sk-default"}, picked="ab12")  # Key 2 has no key: Default's
+    assert _sent_key(graph_nodes, monkeypatch)[1] == ["sk-default"]
+    _app(monkeypatch, {})
+    out, sent = _sent_key(graph_nodes, monkeypatch)
+    assert out == {"ok": False, "error": "OpenAI key required"} and sent == []
+
+
+def test_an_app_without_get_key_fresh_still_sends_its_key(monkeypatch):
+    graph_nodes = _load()
+    _app(monkeypatch, {"openai": "sk-saved-now"}, fresh=False)
+    assert _sent_key(graph_nodes, monkeypatch)[1] == ["sk-copy-from-start"]
+
+
+def test_a_refused_picture_says_what_openai_said(monkeypatch):
+    import io
+    import urllib.error
+
+    graph_nodes = _load()
+    monkeypatch.setattr(graph_nodes, "_secret", lambda *_a, **_k: "sk-proj-SECRET1234")
+
+    def refuse(code, body):
+        def call(_body, _key):
+            raise urllib.error.HTTPError("https://api.openai.com/v1/images/generations", code, "x", {}, io.BytesIO(body))
+
+        monkeypatch.setattr(graph_nodes, "_images_http", call)
+        return graph_nodes.handle_image({"config": {"prompt": "a duck"}})
+
+    said = ("Incorrect API key provided: sk-proj-****1234. You can find your API key at "
+            "https://platform.openai.com/account/api-keys.")
+    out = refuse(401, json.dumps({"error": {"message": said, "code": "invalid_api_key"}}).encode())
+    assert out == {"ok": False, "error": f"OpenAI refused the picture (401): {said}"}
+    # The key we sent never reaches an error, even if a refusal repeated it whole.
+    out = refuse(401, json.dumps({"error": {"message": "bad key sk-proj-SECRET1234"}}).encode())
+    assert out["error"] == "OpenAI refused the picture (401): bad key [key]"
+    assert refuse(502, b"<html>Bad gateway</html>")["error"] == "OpenAI refused the picture (HTTP 502)"

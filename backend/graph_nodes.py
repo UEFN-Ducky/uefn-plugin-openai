@@ -15,12 +15,43 @@ NODES = ("openai.complete", "openai.image")
 
 
 def _secret(name: str) -> str:
-    try:
-        from backend.plugin_api import get_key
-    except ImportError:  # app older than backend.plugin_api
-        from backend.agent.secrets import get_key
+    """The OpenAI key chats use, as saved now: the picked key account's, else the plain key.
 
-    return get_key(name) or ""
+    Settings saves keys from the app's other process, and get_key answers from the copy this
+    process made at its first read, so after a key change this node kept sending the old key
+    (OpenAI: 401) until Ducky restarted. It also read only the plain key, Default's, so a key
+    saved as another account was "OpenAI key required" here."""
+    try:
+        from backend.plugin_api import accounts, get_key_fresh
+    except ImportError:  # app older than backend.plugin_api or than get_key_fresh
+        try:
+            from backend.plugin_api import get_key
+        except ImportError:
+            from backend.agent.secrets import get_key
+        return get_key(name) or ""
+    try:
+        picked = str(accounts.pick_account(name) or "default")
+    except Exception:  # noqa: BLE001 - no account state: the plain key
+        picked = "default"
+    # Default's key is the plain secret; every other key account's is "<provider>@<id>".
+    for secret in ([] if picked == "default" else [f"{name}@{picked}"]) + [name]:
+        key = (get_key_fresh(secret) or "").strip()
+        if key:
+            return key
+    return ""
+
+
+def _openai_reason(exc: urllib.error.HTTPError, key: str) -> str:
+    """OpenAI's own sentence for a refused call: "images API 401" alone told nobody whether
+    the key was wrong or revoked, lacked a permission or the organization was unverified."""
+    try:
+        message = str(json.loads(exc.read().decode("utf-8", "replace"))["error"]["message"])
+    except Exception:  # noqa: BLE001 - no JSON body: the code alone
+        message = ""
+    if key:
+        message = message.replace(key, "[key]")  # OpenAI shows the last 4 characters; never more
+    message = " ".join(message.split())[:300]
+    return f"OpenAI refused the picture ({exc.code}): {message}" if message else f"OpenAI refused the picture (HTTP {exc.code})"
 
 
 def _persist(raw: bytes, *, prompt: str, gateway: str, model: str) -> dict[str, Any]:
@@ -106,7 +137,7 @@ def handle_image(ctx: dict[str, Any]) -> dict[str, Any]:
     try:
         data = _edits_http(body, Path(image), key) if image else _images_http(body, key)
     except urllib.error.HTTPError as exc:
-        return {"ok": False, "error": f"images API {exc.code}"}
+        return {"ok": False, "error": _openai_reason(exc, key)}
     except OSError as exc:
         return {"ok": False, "error": str(exc)}
     item = (data.get("data") or [{}])[0]
