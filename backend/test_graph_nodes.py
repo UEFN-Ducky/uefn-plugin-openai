@@ -41,14 +41,28 @@ def test_image_node_takes_a_reference_picture(tmp_path, monkeypatch):
     front.write_bytes(png)
 
     assert graph_nodes.handle_image({"config": {"prompt": "side view", "image": str(front)}})["ok"] is True
-    assert calls[-1] == ("edit", {"model": "gpt-image-1", "prompt": "side view", "n": 1, "size": "1024x1024"}, front)
+    assert calls[-1] == ("edit", {"model": "gpt-image-2", "prompt": "side view", "n": 1, "size": "1024x1024"}, front)
     assert graph_nodes.handle_image({"config": {"prompt": "side view"}, "payload": {"image": {"path": str(front)}}})["ok"] is True
     assert calls[-1][0] == "edit"
     assert graph_nodes.handle_image({"config": {"prompt": "a duck"}})["ok"] is True
-    assert calls[-1] == ("generate", {"model": "gpt-image-1", "prompt": "a duck", "n": 1, "size": "1024x1024"}, None)
+    assert calls[-1] == ("generate", {"model": "gpt-image-2", "prompt": "a duck", "n": 1, "size": "1024x1024"}, None)
     missing = graph_nodes.handle_image({"config": {"prompt": "x", "image": str(tmp_path / "nope.png")}})
     assert missing["ok"] is False and "not found" in missing["error"]
     assert len(calls) == 3
+
+
+def test_a_retired_picture_model_is_sent_as_gpt_image_2(tmp_path, monkeypatch):
+    # Dec 10 2026: OpenAI answered "The model 'gpt-image-1' does not exist", and the app (before
+    # 1.2.546) names gpt-image-1 for every picture, so every OpenAI picture failed.
+    graph_nodes = _load()
+    reply = {"data": [{"b64_json": __import__("base64").b64encode(b"\x89PNG").decode()}]}
+    sent = []
+    monkeypatch.setattr(graph_nodes, "_images_http", lambda body, key: sent.append(body["model"]) or reply)
+    monkeypatch.setattr(graph_nodes, "_secret", lambda *_a, **_k: "sk-test")
+    monkeypatch.setattr(graph_nodes, "_persist", lambda raw, **kw: {"path": str(tmp_path / "out.png")})
+    for asked in ("gpt-image-1", "dall-e-3", "gpt-image-2.5-flare"):
+        assert graph_nodes.handle_image({"config": {"prompt": "a duck", "model": asked}})["ok"] is True
+    assert sent == ["gpt-image-2", "gpt-image-2", "gpt-image-2.5-flare"]
 
 
 def test_edits_http_sends_the_picture_as_multipart(tmp_path, monkeypatch):

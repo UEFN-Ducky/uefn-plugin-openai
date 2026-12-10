@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 NODES = ("openai.complete", "openai.image")
+# OpenAI's picture model. It retired gpt-image-1 and dall-e-* (Dec 10 2026: "The model
+# 'gpt-image-1' does not exist"), and apps before UEFN Ducky 1.2.546 still ask for gpt-image-1.
+IMAGE_MODEL = "gpt-image-2"
+RETIRED_IMAGE_MODELS = {"gpt-image-1", "dall-e-3", "dall-e-2"}
 
 
 def _secret(name: str) -> str:
@@ -121,7 +125,9 @@ def handle_image(ctx: dict[str, Any]) -> dict[str, Any]:
     prompt = str(cfg.get("prompt") or payload.get("prompt") or "").strip()
     if not prompt:
         return {"ok": False, "error": "prompt required"}
-    model = str(cfg.get("model") or "gpt-image-1")
+    model = str(cfg.get("model") or IMAGE_MODEL)
+    if model in RETIRED_IMAGE_MODELS:
+        model = IMAGE_MODEL
     size = str(cfg.get("size") or "1024x1024")
     quality = str(cfg.get("quality") or "")
     key = _secret("openai")
