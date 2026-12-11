@@ -158,6 +158,11 @@ def _codex_fallback_rows() -> list[dict[str, Any]]:
 
 
 _model_fetch_inflight = False
+# Codex refetches its own cache after 5 minutes, but only when Codex runs. Ducky re-reads
+# the file on every detect, so a cache from before a new model or a plan upgrade stayed
+# in the picker until the person ran a Codex chat.
+_CATALOG_STALE_S = 300.0
+_last_fetch_at = float("-inf")
 
 
 def _codex_catalog_path() -> Path:
@@ -220,12 +225,23 @@ def _read_codex_cli_catalog() -> list[dict[str, Any]] | None:
     return rows or None
 
 
+def _catalog_is_stale() -> bool:
+    try:
+        return time.time() - _codex_catalog_path().stat().st_mtime > _CATALOG_STALE_S
+    except OSError:
+        return True
+
+
 def _refresh_cli_catalog_in_background() -> None:
-    """Ask the installed CLI for the ChatGPT-login catalog. Never blocks detect()."""
-    global _model_fetch_inflight
-    if _model_fetch_inflight:
+    """Ask the installed CLI for the ChatGPT-login catalog. Never blocks detect().
+
+    At most once per TTL: offline, the file stays old and every detect would retry."""
+    global _model_fetch_inflight, _last_fetch_at
+    now = time.monotonic()
+    if _model_fetch_inflight or now - _last_fetch_at < _CATALOG_STALE_S:
         return
     _model_fetch_inflight = True
+    _last_fetch_at = now
 
     def _run() -> None:
         global _model_fetch_inflight
@@ -254,8 +270,9 @@ def _refresh_cli_catalog_in_background() -> None:
 def _codex_model_rows() -> list[dict[str, Any]]:
     """Picker rows from the Codex CLI catalog (ChatGPT login, no API key)."""
     catalog = _read_codex_cli_catalog()
-    if not catalog:
+    if not catalog or _catalog_is_stale():
         _refresh_cli_catalog_in_background()
+    if not catalog:
         return _codex_fallback_rows()
     rows: list[dict[str, Any]] = [_codex_row("auto", "Auto")]
     seen = {"auto"}

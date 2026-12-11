@@ -230,6 +230,32 @@ def test_codex_models_reads_cli_cache(tmp_path: Path):
         ca._codex_catalog_path = orig
 
 
+def test_old_cli_cache_is_shown_and_refetched_once(tmp_path: Path, monkeypatch):
+    """A cache from before a new model or plan upgrade stayed in the picker until Codex ran."""
+    import os
+    import time
+
+    import codex_adapter as ca
+
+    cache = tmp_path / "models_cache.json"
+    cache.write_text(json.dumps({"models": [{"slug": "gpt-6-luna", "visibility": "list"}]}), encoding="utf-8")
+    monkeypatch.setattr(ca, "_codex_catalog_path", lambda: cache)
+    monkeypatch.setattr(ca, "_last_fetch_at", float("-inf"))
+    started: list[str] = []
+    monkeypatch.setattr(ca.threading, "Thread", lambda **kw: type("T", (), {"start": lambda self: started.append(kw["name"])})())
+
+    assert [r["id"] for r in _codex_model_rows()] == ["auto", "gpt-6-luna"]
+    assert started == []  # fresh: Codex's own TTL still holds
+
+    old = time.time() - ca._CATALOG_STALE_S - 60
+    os.utime(cache, (old, old))
+    assert [r["id"] for r in _codex_model_rows()] == ["auto", "gpt-6-luna"]  # never blocks on the fetch
+    assert started == ["codex-model-fetch"]
+    monkeypatch.setattr(ca, "_model_fetch_inflight", False)
+    _codex_model_rows()
+    assert started == ["codex-model-fetch"]  # offline: no retry loop inside the TTL
+
+
 def test_codex_models_without_cli_cache_uses_fallback(tmp_path: Path):
     import codex_adapter as ca
 
