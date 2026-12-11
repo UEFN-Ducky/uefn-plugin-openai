@@ -296,6 +296,32 @@ def test_older_host_readiness_failure_retains_session(launch_env, monkeypatch, p
         launch_env[1].resolve_bin.assert_not_called()
 
 
+def test_model_refresh_updates_a_day_old_cli_once(launch_env, monkeypatch):
+    """gpt-6.3-astra needs Codex 0.177.0; the CLI used to update only with a new plugin version."""
+    module, updater, *_ = launch_env
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(module, "threading", types.SimpleNamespace(
+        Thread=lambda target, **_kw: types.SimpleNamespace(start=target)))
+    monkeypatch.setitem(sys.modules, "backend.plugin_api", types.SimpleNamespace(
+        invalidate_detect_cache=Mock(), kick_detect_refresh=Mock()))
+    monkeypatch.setattr(updater, "_run", Mock())
+    updater.update_cli.side_effect = None
+    updater.update_cli.return_value = {"ok": True}
+
+    def refresh(stamp_age_s: float) -> None:
+        monkeypatch.setattr(updater, "read_stamp", lambda: {"updated_at": module.time.time() - stamp_age_s})
+        monkeypatch.setattr(module, "_last_fetch_at", float("-inf"))
+        module._refresh_cli_catalog_in_background()
+
+    refresh(3600)
+    assert updater.update_cli.call_count == 0  # updated an hour ago
+    refresh(2 * 24 * 3600)
+    assert updater.update_cli.call_count == 1
+    refresh(2 * 24 * 3600)  # the update failed (stamp still old): no retry until tomorrow
+    assert updater.update_cli.call_count == 1
+    assert updater._run.call_args.args[0][1:] == ["debug", "models"]
+
+
 @pytest.fixture
 def launch_env(tmp_path, monkeypatch):
     for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "CODEX_HOME"):

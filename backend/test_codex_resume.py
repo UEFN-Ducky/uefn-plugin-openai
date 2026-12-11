@@ -242,7 +242,8 @@ def test_old_cli_cache_is_shown_and_refetched_once(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(ca, "_codex_catalog_path", lambda: cache)
     monkeypatch.setattr(ca, "_last_fetch_at", float("-inf"))
     started: list[str] = []
-    monkeypatch.setattr(ca.threading, "Thread", lambda **kw: type("T", (), {"start": lambda self: started.append(kw["name"])})())
+    monkeypatch.setattr(ca, "threading", type("M", (), {"Thread": staticmethod(
+        lambda **kw: type("T", (), {"start": lambda self: started.append(kw["name"])})())}))
 
     assert [r["id"] for r in _codex_model_rows()] == ["auto", "gpt-6-luna"]
     assert started == []  # fresh: Codex's own TTL still holds

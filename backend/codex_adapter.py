@@ -163,6 +163,11 @@ _model_fetch_inflight = False
 # in the picker until the person ran a Codex chat.
 _CATALOG_STALE_S = 300.0
 _last_fetch_at = float("-inf")
+# OpenAI hides a model from CLIs older than its minimal_client_version (gpt-6.3-astra:
+# 0.177.0). The CLI was updated only when this plugin's version changed, so a CLI release
+# between plugin releases never reached the picker. Checked once a day.
+_CLI_RECHECK_S = 24 * 3600.0
+_cli_checked_at = float("-inf")
 
 
 def _codex_catalog_path() -> Path:
@@ -247,8 +252,15 @@ def _refresh_cli_catalog_in_background() -> None:
         global _model_fetch_inflight
         try:
             from .cli_update import _run as run_cli
-            from .cli_update import resolve_bin
+            from .cli_update import read_stamp, resolve_bin, update_cli
 
+            global _cli_checked_at
+            # No stamp: the plugin-load update owns the first install.
+            updated_at = float(read_stamp().get("updated_at") or 0)
+            if (updated_at and time.time() - updated_at > _CLI_RECHECK_S and now - _cli_checked_at > _CLI_RECHECK_S
+                    and not os.environ.get("PYTEST_CURRENT_TEST")):
+                _cli_checked_at = now
+                update_cli("")  # refuses by itself in sandboxed builds
             binary = resolve_bin()
             if binary:
                 run_cli([binary, "debug", "models"], timeout_s=30)
