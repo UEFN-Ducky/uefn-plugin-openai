@@ -22,7 +22,7 @@ def _module():
 
 def _fake_helpers(monkeypatch, logged_in=True, binary="codex.exe"):
     monkeypatch.setitem(sys.modules, "_codex_images_pkg.cli_update",
-                        types.SimpleNamespace(resolve_bin=lambda _p: binary))
+                        types.SimpleNamespace(resolve_bin=lambda _p: binary, read_cli_version=lambda _b: "0.140.0"))
     monkeypatch.setitem(sys.modules, "_codex_images_pkg.codex_auth",
                         types.SimpleNamespace(codex_logged_in=lambda _p: logged_in))
 
@@ -73,3 +73,20 @@ def test_signed_out_and_no_picture_say_why(tmp_path, monkeypatch):
                         lambda *_a, **_k: types.SimpleNamespace(stdout=failed, stderr="", returncode=1))
     assert mod.codex_image("a duck") == "Error: usage limit reached"
     assert mod.codex_image("").startswith("Error")
+
+
+def test_a_clean_turn_with_no_picture_says_what_codex_answered(tmp_path, monkeypatch):
+    # Dec 10 2026: a customer's Codex exited 0 with no picture, and the error said only that.
+    mod = _module()
+    _fake_helpers(monkeypatch)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    out = "\n".join(json.dumps(e) for e in [
+        {"type": "thread.started", "thread_id": "th-2"},
+        {"type": "item.completed", "item": {"id": "m", "type": "agent_message", "text": "I can't\n make pictures here."}},
+        {"type": "turn.completed", "usage": {}},
+    ])
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(stdout=out, stderr="", returncode=0))
+    assert mod.codex_image("a duck") == (
+        "Error: Codex 0.140.0 finished without a picture (exit code 0); it said: I can't make pictures here.")
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(stdout="", stderr="", returncode=0))
+    assert mod.codex_image("a duck") == "Error: Codex 0.140.0 finished without a picture (exit code 0)"

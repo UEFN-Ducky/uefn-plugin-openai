@@ -111,6 +111,19 @@ def _failure(stdout: str, stderr: str) -> str:
     return tail[-1][:300] if tail else ""
 
 
+def _said(stdout: str) -> str:
+    """Codex's last reply: what it wrote instead of drawing (a turn with no error event)."""
+    for line in reversed(stdout.splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        item = event.get("item") if isinstance(event, dict) else None
+        if isinstance(item, dict) and item.get("type") == "agent_message" and str(item.get("text") or "").strip():
+            return " ".join(str(item["text"]).split())[:300]
+    return ""
+
+
 def new_pictures(home: Path, thread_id: str, since: float) -> list[Path]:
     """Pictures Codex saved since ``since``: in this thread's folder when known, else anywhere
     under generated_images/ (an older Codex that names its folders otherwise)."""
@@ -158,7 +171,7 @@ def codex_image(
     ref = str(image or "").strip()
     if ref and not Path(ref).is_file():
         return _error(f"the reference picture was not found: {ref}")
-    from .cli_update import resolve_bin
+    from .cli_update import read_cli_version, resolve_bin
     from .codex_auth import codex_logged_in
 
     binary = resolve_bin("")
@@ -183,7 +196,12 @@ def codex_image(
         why = _failure(proc.stdout, proc.stderr)
         if "401" in why or "unauthorized" in why.lower():
             return _error("Codex is signed out. Settings > LLMs > OpenAI: press Log in.")
-        return _error(why or f"Codex finished without a picture (exit code {proc.returncode})")
+        if why:
+            return _error(why)
+        # Dec 10 2026: a customer's Codex ended its turn cleanly with no picture and no word why.
+        said = _said(proc.stdout)
+        return _error(f"Codex {read_cli_version(binary)}".strip() + f" finished without a picture (exit code {proc.returncode})"
+                      + (f"; it said: {said}" if said else ""))
     folder = _out_dir(output_dir)
     try:
         folder.mkdir(parents=True, exist_ok=True)
