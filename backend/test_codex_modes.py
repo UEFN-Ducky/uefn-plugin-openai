@@ -761,11 +761,12 @@ def test_a_real_error_is_not_retried(launch_env):
 
 def _fake_accounts(monkeypatch, homes):
     """Core's accounts: the running login, then the next in ``homes`` after a report_limit."""
-    fake = types.SimpleNamespace(running=0, reports=[])
+    fake = types.SimpleNamespace(running=0, reports=[], asked_for=[])
     fake.current_account = lambda _agent: f"acct{fake.running}"
     fake.report_limit = lambda _agent, account, reset_at: fake.reports.append((account, reset_at))
 
-    def next_env(_agent):
+    def next_env(_agent, conv_id=""):
+        fake.asked_for.append(conv_id)
         fake.running = min(fake.running + 1, len(homes) - 1)
         return {"CODEX_HOME": homes[fake.running]} if homes[fake.running] else {}
 
@@ -809,6 +810,7 @@ def test_a_usage_limit_replays_the_turn_once_on_the_next_account(launch_env, mon
     assert "Done on Work" in (result.reply_text or "")
     assert [c["env_extra"]["CODEX_HOME"] for c in calls] == [personal, work]
     assert fake.reports[0][0] == "acct0" and fake.reports[0][1] > 0
+    assert fake.asked_for == [kwargs["conv_id"]]  # the chat's own pick decides who is next
     assert any("usage limit" in str(e.get("text", "")) for e in events if isinstance(e, dict))
 
 

@@ -1639,8 +1639,8 @@ def _did_work(state: _CodexStream) -> bool:
     return bool("".join(state.text_parts).strip()) or any(b.get("type") != "thinking" for b in state.blocks)
 
 
-def _next_account_env(env: dict[str, str], reset_at: float | None) -> dict[str, str] | None:
-    """The running login hit its plan limit: mark it full; launch env for the next one, or None."""
+def _next_account_env(env: dict[str, str], reset_at: float | None, conv_id: str) -> dict[str, str] | None:
+    """The running login hit its plan limit: mark it full; launch env for this chat's next one, or None."""
     try:
         try:
             from backend.plugin_api import accounts
@@ -1649,7 +1649,7 @@ def _next_account_env(env: dict[str, str], reset_at: float | None) -> dict[str, 
 
         full = accounts.current_account("codex")
         accounts.report_limit("codex", full, reset_at)
-        nxt = accounts.coding_agent_account_env("codex")
+        nxt = accounts.coding_agent_account_env("codex", conv_id)
         if accounts.current_account("codex") == full:
             return None  # auto-switch off, or every login is full
     except Exception:
@@ -2047,7 +2047,7 @@ class CodexAdapter:
 
         limit_text = "\n".join(str(t or "") for t in (result.error, state.error_text, proc.stderr_tail))
         if not result.ok and is_limit_error(limit_text) and not _did_work(state):
-            switched = _next_account_env(env, limit_reset_at(limit_text))
+            switched = _next_account_env(env, limit_reset_at(limit_text), conv_id)
             if switched is not None:
                 # Same turn, next login. Accounts share CODEX_HOME/sessions, so the thread resumes.
                 push({"type": "status", "text": "Codex hit this account's usage limit — continuing on the next account…",
