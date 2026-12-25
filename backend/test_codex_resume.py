@@ -413,6 +413,16 @@ def test_every_turn_says_where_ducky_tools_are():
     assert "tools.mcp__uefn__" in text and text.endswith("Continue.")
 
 
+def test_every_turn_says_how_to_go_on_after_a_missing_tool_name():
+    # Dec 25 2026: a customer's Codex met one lookup error and ended the job after 17 s.
+    text = with_ducky_tools_hint("Continue.")
+    assert "tools.mcp__uefn__ducky_call_tool({name:" in text
+    assert "unreal__list_toolsets" in text and "ducky_wait_uefn_ready" in text
+    assert "no reason to end your turn" in text
+    # It rides on every message: short enough that a normal one still fits npm's codex.cmd.
+    assert len(text) < 1500
+
+
 def test_a_normal_message_fits_the_command_line_of_each_launcher():
     assert inline_prompt_limit(r"C:\Programs\OpenAI\Codex\bin\codex.exe") >= 8000
     assert inline_prompt_limit(r"C:\Roaming\npm\codex.cmd") <= 2500  # cmd.exe stops at 8,191
