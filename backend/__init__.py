@@ -160,8 +160,11 @@ def register(api) -> None:
         pass
     from . import graph_nodes
     from .codex_images import TOOL as CODEX_IMAGE_TOOL, codex_image
+    from .codex_sounds import TOOL as CODEX_SOUND_TOOL, codex_sound
 
     graph_nodes.register_nodes(api)
     # Text to Image / ducky_generate_image: Codex's own image tool on the ChatGPT sign-in.
     api.tool(codex_image, name=CODEX_IMAGE_TOOL, listener=False)
+    # Sound effects, ambience, music and speech: ChatGPT's Sound plugin on the same sign-in.
+    api.tool(codex_sound, name=CODEX_SOUND_TOOL, listener=False)
     api.log("OpenAI gateway contribution active (Providers + Codex + IDE)")

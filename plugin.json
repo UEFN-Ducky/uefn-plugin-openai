@@ -11,6 +11,10 @@
     "openai"
   ],
   "contributes": {
+    "agent.tools": {
+      "category": "openai",
+      "intent_pattern": "\\b(chatgpt|codex|sounds?|sfx|sound[- ]?effects?|ambien(ce|t)|soundtrack|music|jingle|voice[- ]?(over|line)s?|narration)\\b"
+    },
     "llm.providers": [
       {
         "id": "openai",
@@ -219,6 +223,29 @@
                   "label": "high"
                 }
               ]
+            }
+          ]
+        },
+        {
+          "id": "openai.sound",
+          "label": "ChatGPT sound",
+          "group": "OpenAI",
+          "description": "Make a sound effect, ambience, instrumental music or a spoken line with ChatGPT's Sound plugin, on your ChatGPT sign-in (paid plan, no API key).",
+          "config_fields": [
+            {
+              "id": "prompt",
+              "label": "What is heard",
+              "type": "textarea"
+            },
+            {
+              "id": "seconds",
+              "label": "Seconds (0.5 to 180)",
+              "type": "number"
+            },
+            {
+              "id": "speech",
+              "label": "Words to speak (optional)",
+              "type": "textarea"
             }
           ]
         }

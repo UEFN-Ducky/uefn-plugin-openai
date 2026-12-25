@@ -7,7 +7,7 @@ from pathlib import Path
 def test_plugin_declares_nodes():
     data = json.loads((Path(__file__).resolve().parent.parent / "plugin.json").read_text(encoding="utf-8"))
     ids = {n["id"] for n in data["contributes"]["automations"]["nodes"]}
-    assert ids == {"openai.complete", "openai.image"}
+    assert ids == {"openai.complete", "openai.image", "openai.sound"}
     model = next(f for n in data["contributes"]["automations"]["nodes"] if n["id"] == "openai.complete" for f in n["config_fields"] if f["id"] == "model")
     assert model["type"] == "model"
 

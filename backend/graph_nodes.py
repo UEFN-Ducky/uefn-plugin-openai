@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-NODES = ("openai.complete", "openai.image")
+NODES = ("openai.complete", "openai.image", "openai.sound")
 # OpenAI's picture model. It retired gpt-image-1 and dall-e-* (Dec 10 2026: "The model
 # 'gpt-image-1' does not exist"), and apps before UEFN Ducky 1.2.546 still ask for gpt-image-1.
 IMAGE_MODEL = "gpt-image-2"
@@ -164,8 +164,23 @@ def handle_image(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def handle_sound(ctx: dict[str, Any]) -> dict[str, Any]:
+    """One sound from ChatGPT's Sound plugin (codex_sound), saved in the run's folder."""
+    from .codex_sounds import codex_sound
+
+    cfg, payload = _pair(ctx)
+    prompt = str(cfg.get("prompt") or payload.get("prompt") or payload.get("text") or "")
+    answer = codex_sound(prompt, seconds=cfg.get("seconds") or 5, speech=str(cfg.get("speech") or ""),
+                         output_dir=str(ctx.get("artifact_dir") or ""))
+    if answer.startswith("Error: "):
+        return {"ok": False, "error": answer.removeprefix("Error: ")}
+    path = json.loads(answer)["downloaded"][0]
+    return {"ok": True, "files": [{"path": path, "name": Path(path).name}], "path": path, "prompt": prompt}
+
+
 def register_nodes(api: Any) -> None:
     if not hasattr(api, "register_pipeline_node"):
         return
     api.register_pipeline_node("openai.complete", handle_complete)
     api.register_pipeline_node("openai.image", handle_image)
+    api.register_pipeline_node("openai.sound", handle_sound)

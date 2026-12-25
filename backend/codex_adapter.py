@@ -1244,6 +1244,14 @@ class _CodexStream:
         self._items: dict[str, dict[str, Any]] = {}
         self._shown_tool: str | None = None
         self._tool_queue: list[str] = []
+        self._sounds_kept: set[str] = set()
+
+    def _keep_sound(self, item: dict[str, Any]) -> None:
+        """A sound from Codex's own Sound plugin plays under the reply and goes to Storage."""
+        if item.get("server") == "codex_apps":
+            from .codex_sounds import keep_codex_sound
+
+            keep_codex_sound(item, self.conv_id, self._sounds_kept)
 
     def _emit(self, event: dict[str, Any]) -> None:
         event.setdefault("conv_id", self.conv_id)
@@ -1483,6 +1491,7 @@ class _CodexStream:
                 out_args = info.get("arguments") if isinstance(info.get("arguments"), dict) else args
                 if itype == "mcp_tool_call":
                     result_text = _mcp_result_text(item)
+                    self._keep_sound(item)
                 elif itype == "file_change":
                     changes = item.get("changes") if isinstance(item.get("changes"), list) else []
                     bits = []
