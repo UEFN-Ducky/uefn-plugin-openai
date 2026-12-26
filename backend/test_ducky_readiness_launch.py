@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import json
 import sys
+import threading
 import types
 import tomllib
 from pathlib import Path
@@ -178,6 +179,87 @@ def test_ducky_readiness_normal_launch_keeps_mcp_required(launch_env, tmp_path, 
     # In particular, an MCP failure cannot retry as a shell-only turn.
     process.assert_called_once()
     update.assert_not_called()
+
+
+# Codex 0.180.0's own words when Ducky's server answers both handshakes with an error.
+TOOLS_DOWN = (
+    "ERROR codex_core::session: Failed to create session: required MCP servers failed to initialize: "
+    "uefn: handshaking with MCP server failed: discover and legacy initialize both failed: "
+    "discover and legacy initialize both failed"
+)
+
+
+def _refused_then_runs(process, times):
+    """Codex is refused by Ducky's tool server ``times`` times, then answers; returns each argv."""
+    argvs = []
+
+    def run(**call):
+        argvs.append(list(call["argv"]))
+        down = len(argvs) <= times
+        if not down:
+            call["on_line"](json.dumps({"type": "item.completed", "item": {
+                "id": "reply", "type": "agent_message", "text": "Done",
+            }}))
+        return types.SimpleNamespace(cancelled=False, timed_out=False, returncode=int(down),
+                                     stderr_tail=TOOLS_DOWN if down else "", raw_tail="")
+
+    process.side_effect = run
+    return argvs
+
+
+@pytest.mark.parametrize("session_id", ["", "existing-thread"])
+@pytest.mark.parametrize("times", [1, 3])
+def test_tools_down_starts_the_same_turn_again(launch_env, monkeypatch, session_id, times):
+    adapter, process, update, config, events, kwargs, resolve = launch_env
+    monkeypatch.setattr(adapter, "TOOLS_RETRY_WAITS_S", (0.0, 0.0, 0.0))
+    argvs = _refused_then_runs(process, times)
+    result = adapter.CodexAdapter().launch(**kwargs, session_id=session_id)
+    assert result.ok and result.reply_text == "Done"
+    assert len(argvs) == times + 1 and all(argv == argvs[0] for argv in argvs)
+    assert any("still starting" in e.get("text", "") for e in events)
+    update.assert_not_called()
+
+
+def test_tools_that_stay_down_end_in_plain_words(launch_env, monkeypatch):
+    adapter, process, update, config, events, kwargs, resolve = launch_env
+    monkeypatch.setattr(adapter, "TOOLS_RETRY_WAITS_S", (0.0, 0.0, 0.0))
+    argvs = _refused_then_runs(process, 99)
+    result = adapter.CodexAdapter().launch(**kwargs, session_id="existing-thread")
+    assert not result.ok and result.error == adapter.TOOLS_DOWN_ERROR
+    assert len(argvs) == 4 and result.upstream_session_id == "existing-thread"
+    update.assert_not_called()
+
+
+def test_stop_while_waiting_for_the_tools(launch_env, monkeypatch):
+    adapter, process, update, config, events, kwargs, resolve = launch_env
+    monkeypatch.setattr(adapter, "TOOLS_RETRY_WAITS_S", (30.0,))
+    argvs = _refused_then_runs(process, 99)
+    cancel = threading.Event()
+    kwargs["push"] = lambda event: cancel.set() if "still starting" in event.get("text", "") else None
+    result = adapter.CodexAdapter().launch(**kwargs, cancel=cancel)
+    assert not result.ok and result.status == "cancelled" and len(argvs) == 1
+
+
+def test_a_turn_that_did_work_is_not_run_again(launch_env):
+    adapter, process, update, config, events, kwargs, resolve = launch_env
+
+    def run(**call):
+        call["on_line"](json.dumps({"type": "item.completed", "item": {
+            "id": "c1", "type": "command_execution", "command": "x", "aggregated_output": "y", "exit_code": 0,
+        }}))
+        return types.SimpleNamespace(cancelled=False, timed_out=False, returncode=1,
+                                     stderr_tail=TOOLS_DOWN, raw_tail="")
+
+    process.side_effect = run
+    adapter.CodexAdapter().launch(**kwargs)
+    process.assert_called_once()
+
+
+def test_only_duckys_own_server_counts_as_tools_down(launch_env):
+    adapter = launch_env[0]
+    assert adapter.is_tools_down(None, TOOLS_DOWN)
+    assert not adapter.is_tools_down("required MCP servers failed to initialize: github: connection closed")
+    assert not adapter.is_tools_down("uefn: a tool failed")
 
 
 def test_project_codex_config_servers_are_switched_off(launch_env, tmp_path):

@@ -545,6 +545,24 @@ def is_stream_drop(*texts: str | None) -> bool:
     return any(marker in blob for marker in _STREAM_DROP_MARKERS)
 
 
+# Waits before starting Codex again when Ducky's own tool server refused the handshake.
+TOOLS_RETRY_WAITS_S = (2.0, 5.0, 10.0, 20.0)
+_TOOLS_DOWN_RE = re.compile(r"required mcp servers failed to initialize:[^|\n]*\buefn:", re.I)
+TOOLS_DOWN_ERROR = (
+    "Ducky's tools did not answer, so Codex could not start. Ducky tried again for about "
+    "half a minute. Nothing in this message ran. Restart UEFN Ducky, then send it again."
+)
+
+
+def is_tools_down(*texts: str | None) -> bool:
+    """True when Codex never started a thread because Ducky's MCP server was not ready.
+
+    The server answers every request with an error while the app behind it is restarting,
+    and Codex gives up within a second ("discover and legacy initialize both failed").
+    """
+    return any(_TOOLS_DOWN_RE.search(str(t or "")) for t in texts)
+
+
 DUCKY_ONLY_FLAGS = [
     "-c", "features.shell_tool=false",
     "-c", "features.unified_exec=false",
@@ -2012,6 +2030,30 @@ class CodexAdapter:
         silent_minutes = int(CODEX_SILENCE_LIMIT_S // 60)
         if retry_stopped():
             return with_mode(result)
+
+        def tools_down() -> bool:
+            return (not result.ok) and not _did_work(state) and is_tools_down(
+                result.error, state.error_text, proc.stderr_tail, proc.raw_tail
+            )
+
+        if tools_down():
+            for wait_s in TOOLS_RETRY_WAITS_S:
+                push({"type": "status", "text": "Ducky's tools are still starting — trying Codex again…",
+                      "conv_id": conv_id, "run_id": run_id})
+                if (cancel or threading.Event()).wait(wait_s):
+                    result.status = "cancelled"
+                    result.error = ""
+                    return with_mode(result)
+                state = _CodexStream(conv_id, run_id, push)
+                proc, stalled = run_codex(argv, state)
+                result = _finish_codex_turn(proc, state, session_id=session_id, timeout_s=timeout_s)
+                if retry_stopped():
+                    return with_mode(result)
+                if not tools_down():
+                    break
+            else:
+                result.error = TOOLS_DOWN_ERROR
+                return with_mode(result)
         dropped = (not result.ok) and is_stream_drop(
             result.error, state.error_text, proc.stderr_tail, proc.raw_tail
         )
