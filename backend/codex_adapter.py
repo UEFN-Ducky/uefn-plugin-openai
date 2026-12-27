@@ -480,12 +480,18 @@ _DUCKY_TOOLS_HINT = (
     "are off. Run commands with ducky_terminal_open then ducky_terminal_run, and edit files "
     "with Ducky's workspace_* edit tools, never apply_patch."
 )
+_WEB_OFF_HINT = "your shell, sub-agents and web search are off."
+_WEB_ON_HINT = (
+    "your shell and sub-agents are off. Your own web search is on: look things up with it "
+    "(pictures: Ducky's web_search with images=true)."
+)
 
 # Ducky's tools ride on every Ducky turn, so Codex's own are off: commands run in a Ducky
 # terminal the person can watch and stop, helpers are Ducky chats, the web is Ducky's
-# web_search, pictures it looks at go through view_image. Codex cannot switch apply_patch
-# off; the rules above tell it never to use it. Image generation stays on: it runs nothing
-# and edits nothing, and the pictures it makes show in the chat (_keep_codex_pictures).
+# web_search (Codex' own once the person allowed the web in the chat, own_web_search.py),
+# pictures it looks at go through view_image. Codex cannot switch apply_patch off; the rules
+# above tell it never to use it. Image generation stays on: it runs nothing and edits
+# nothing, and the pictures it makes show in the chat (_keep_codex_pictures).
 # Codex reconnects a dead Responses stream by itself (its own idle timeout is minutes),
 # so a run that prints no line at all for this long is wedged, not thinking: the longest
 # silent reasoning step measured on a 144k-token gpt-6.1-sol thread was 2.5 minutes
@@ -563,6 +569,8 @@ def is_tools_down(*texts: str | None) -> bool:
     return any(_TOOLS_DOWN_RE.search(str(t or "")) for t in texts)
 
 
+WEB_SEARCH_OFF = 'web_search="disabled"'
+WEB_SEARCH_ON = 'web_search="live"'
 DUCKY_ONLY_FLAGS = [
     "-c", "features.shell_tool=false",
     "-c", "features.unified_exec=false",
@@ -570,8 +578,12 @@ DUCKY_ONLY_FLAGS = [
     "-c", "features.browser_use=false",
     "-c", "features.computer_use=false",
     "-c", "features.view_image=false",
-    "-c", 'web_search="disabled"',
+    "-c", WEB_SEARCH_OFF,
 ]
+
+
+def ducky_only_flags(web_search: bool = False) -> list[str]:
+    return [WEB_SEARCH_ON if web_search and flag == WEB_SEARCH_OFF else flag for flag in DUCKY_ONLY_FLAGS]
 
 
 _PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -614,9 +626,10 @@ def ducky_launch_flags(mode: str = "agent") -> list[str]:
     return list(_APPROVAL_FLAG) + list(_MCP_APPROVE_FLAG) + list(_MCP_REQUIRED_FLAG) + list(_BYPASS_APPROVALS)
 
 
-def with_ducky_tools_hint(prompt: str) -> str:
+def with_ducky_tools_hint(prompt: str, web_search: bool = False) -> str:
     """Every turn, resumed ones too (they never see the first turn's system text again)."""
-    return _DUCKY_TOOLS_HINT + "\n\n" + prompt
+    hint = _DUCKY_TOOLS_HINT.replace(_WEB_OFF_HINT, _WEB_ON_HINT) if web_search else _DUCKY_TOOLS_HINT
+    return hint + "\n\n" + prompt
 
 
 def inline_prompt_limit(binary: str) -> int:
@@ -1949,7 +1962,10 @@ class CodexAdapter:
                            + ("Create the plan using ducky_create_plan and Ducky plan tools, then stop. "
                               if mode == "plan" else "Answer the question using read-only tools. ")
                            + "\n\n" + full_prompt)
-        full_prompt = with_ducky_tools_hint(full_prompt)
+        from . import own_web_search
+
+        web_search = own_web_search.allowed(conv_id, binary, env, extra_args)
+        full_prompt = with_ducky_tools_hint(full_prompt, web_search)
 
         # Windows CreateProcess dies with WinError 206 when argv is huge (a .cmd shim stops
         # at 8,191 characters): a long brief goes to Codex on stdin, prompt "-". It used to
@@ -1988,7 +2004,7 @@ class CodexAdapter:
         # Last command-specific override wins over saved Agent extras. This
         # immutable value is reused on setup repair and works with resume.
         project_off = project_mcp_off_flags(cwd)
-        argv[-1:-1] = ["-c", profile_ready, *DUCKY_ONLY_FLAGS, *project_off]
+        argv[-1:-1] = ["-c", profile_ready, *ducky_only_flags(web_search), *project_off]
         def run_codex(argv: list[str], state: _CodexStream) -> tuple[Any, bool]:
             """One Codex process; True when the silence watchdog, not the person, stopped it."""
             with _SilenceWatchdog(cancel, CODEX_SILENCE_LIMIT_S) as watchdog:
@@ -2086,7 +2102,7 @@ class CodexAdapter:
                 reasoning_effort=effort,
                 mode=mode,
             )
-            argv[-1:-1] = ["-c", profile_ready, *DUCKY_ONLY_FLAGS, *project_off]
+            argv[-1:-1] = ["-c", profile_ready, *ducky_only_flags(web_search), *project_off]
             state = _CodexStream(conv_id, run_id, push)
             proc, stalled = run_codex(argv, state)
             result = _finish_codex_turn(proc, state, session_id=resume_id, timeout_s=timeout_s)
@@ -2110,6 +2126,8 @@ class CodexAdapter:
                 push({"type": "status", "text": "Codex hit this account's usage limit — continuing on the next account…",
                       "conv_id": conv_id, "run_id": run_id})
                 env = switched
+                if web_search and not own_web_search.on_subscription(binary, env, extra_args, wait=True):
+                    argv = [WEB_SEARCH_OFF if part == WEB_SEARCH_ON else part for part in argv]
                 state = _CodexStream(conv_id, run_id, push)
                 proc, stalled = run_codex(argv, state)
                 result = _finish_codex_turn(proc, state, session_id=session_id, timeout_s=timeout_s)

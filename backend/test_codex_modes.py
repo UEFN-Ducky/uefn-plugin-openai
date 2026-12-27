@@ -355,6 +355,9 @@ def launch_env(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "frontend.ide_apply", core_check)
     monkeypatch.delenv("DUCKY_SKIP_CLI_UPDATE", raising=False)
     monkeypatch.setattr(adapter, "codex_extra_dirs", lambda _: [tmp_path / "other-project"])
+    # test_own_web_search.py checks the rule; here it would load the chat store for every test.
+    own_web_search = importlib.import_module(name + ".own_web_search")
+    monkeypatch.setattr(own_web_search, "allowed", lambda *_: False)
     calls, events = [], []
 
     def run(**call):

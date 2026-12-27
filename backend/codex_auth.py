@@ -54,6 +54,17 @@ def codex_logged_in(cli_path: str = "", home: str = "") -> bool | None:
     return True if proc.returncode == 0 and "logged in" in text else None
 
 
+def codex_plan_login(cli_path: str = "", home: str = "") -> bool | None:
+    """True for a ChatGPT login (a plan), False for a key or no login, None when unknown."""
+    proc = _codex(cli_path, "login", "status", home=home)
+    if proc is None:
+        return None
+    text = f"{proc.stdout}\n{proc.stderr}".lower()
+    if "logged in using chatgpt" in text:
+        return True
+    return False if "logged in" in text else None
+
+
 def parse_login_output(text: str) -> dict[str, str]:
     """The sign-in link and one-time code Codex printed so far ('' until they show)."""
     clean = _ANSI_RE.sub("", text or "").replace("\r", "")
